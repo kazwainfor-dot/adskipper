@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Ad Skipper</string>
+    <string name="service_desc">Otomatis menekan tombol Close/Skip pada iklan di aplikasi yang dipilih.</string>
+</resources>
