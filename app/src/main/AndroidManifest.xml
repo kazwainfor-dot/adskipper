@@ -11,6 +11,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".SelectActivity" android:exported="false" />
+
         <service
             android:name=".AdSkipperService"
             android:exported="true"
