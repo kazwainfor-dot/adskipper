@@ -26,6 +26,7 @@ class AdSkipperService : AccessibilityService() {
 
     companion object {
         var instance: AdSkipperService? = null
+        const val THRESH = 0.7
     }
 
     private val baseLabels = setOf(
@@ -36,6 +37,7 @@ class AdSkipperService : AccessibilityService() {
 
     private var lastClick = 0L
     private var lastPkg = ""
+    private var lastToast = 0L
     private val handler = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var cvReady = false
@@ -59,9 +61,20 @@ class AdSkipperService : AccessibilityService() {
     private fun templateFiles(): List<File> =
         File(filesDir, "templates").listFiles()?.filter { it.extension == "png" }.orEmpty()
 
+    private fun say(msg: String, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastToast < 3000) return
+        lastToast = now
+        handler.post { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun currentPkg(): String =
+        rootInActiveWindow?.packageName?.toString() ?: lastPkg
+
     override fun onServiceConnected() {
         instance = this
         cvReady = try { OpenCVLoader.initLocal() } catch (e: Throwable) { false }
+        say(if (cvReady) "Ad Skipper aktif (OpenCV OK)" else "Ad Skipper aktif, OpenCV GAGAL dimuat", true)
         handler.post(scanner)
     }
 
@@ -134,10 +147,20 @@ class AdSkipperService : AccessibilityService() {
     // ---------- Deteksi gambar ----------
 
     private fun scanScreen() {
-        if (Build.VERSION.SDK_INT < 30 || !cvReady || scanning) return
-        if (lastPkg.isEmpty() || lastPkg !in targets()) return
+        if (Build.VERSION.SDK_INT < 30 || scanning) return
+        val pkg = currentPkg()
+        if (pkg.isEmpty() || pkg == packageName) return
+
+        val t = targets()
+        if (t.isEmpty()) { say("Package name belum diisi/disimpan"); return }
+        if (pkg !in t) {
+            if (pkg != "com.android.systemui" && !pkg.contains("launcher"))
+                say("Terdeteksi: $pkg (tidak ada di daftar)")
+            return
+        }
+        if (!cvReady) { say("OpenCV gagal dimuat"); return }
         val files = templateFiles()
-        if (files.isEmpty()) return
+        if (files.isEmpty()) { say("Belum ada tombol tersimpan"); return }
         if (System.currentTimeMillis() - lastClick < 2500) return
 
         scanning = true
@@ -148,8 +171,9 @@ class AdSkipperService : AccessibilityService() {
                     val hw = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)
                     val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
                     hb.close()
-                    if (bmp != null) matchAndTap(bmp, files)
+                    if (bmp != null) matchAndTap(bmp, files, pkg)
                 } catch (e: Throwable) {
+                    say("Error: ${e.javaClass.simpleName}")
                 } finally {
                     scanning = false
                 }
@@ -157,15 +181,18 @@ class AdSkipperService : AccessibilityService() {
 
             override fun onFailure(errorCode: Int) {
                 scanning = false
+                say("Screenshot gagal, kode $errorCode")
             }
         })
     }
 
-    private fun matchAndTap(bmp: Bitmap, files: List<File>) {
+    private fun matchAndTap(bmp: Bitmap, files: List<File>, pkg: String) {
         val rgba = Mat()
         Utils.bitmapToMat(bmp, rgba)
         val gray = Mat()
         Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
+        var best = 0.0
+        var clicked = false
         for (f in files) {
             val tpl = Imgcodecs.imread(f.absolutePath, Imgcodecs.IMREAD_GRAYSCALE)
             if (tpl.empty() || tpl.cols() > gray.cols() || tpl.rows() > gray.rows()) {
@@ -179,19 +206,22 @@ class AdSkipperService : AccessibilityService() {
             val h = tpl.rows()
             tpl.release()
             res.release()
-            if (mm.maxVal >= 0.8) {
+            if (mm.maxVal > best) best = mm.maxVal
+            if (mm.maxVal >= THRESH) {
                 val cx = (mm.maxLoc.x + w / 2.0).toFloat()
                 val cy = (mm.maxLoc.y + h / 2.0).toFloat()
                 lastClick = System.currentTimeMillis()
                 handler.post { tap(cx, cy) }
+                say("Klik tombol, skor %.2f".format(mm.maxVal), true)
+                clicked = true
                 break
             }
         }
+        if (!clicked) say("Game OK | tombol: ${files.size} | skor terbaik: %.2f".format(best))
         rgba.release()
         gray.release()
     }
 
-    // Dipanggil dari MainActivity untuk mengambil screenshot iklan
     fun scheduleShot(delayMs: Long) {
         if (Build.VERSION.SDK_INT < 30) {
             Toast.makeText(this, "Butuh Android 11 ke atas", Toast.LENGTH_LONG).show()
