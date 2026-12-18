@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,7 +18,10 @@ jobs:
         with:
           gradle-version: 8.7
       - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AdSkipper-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk AdSkipper.apk
+          gh release delete latest --cleanup-tag -y || true
+          gh release create latest AdSkipper.apk --target ${{ github.sha }} --title "AdSkipper latest" --notes "Build ${{ github.run_number }}"
