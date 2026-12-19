@@ -26,7 +26,7 @@ class AdSkipperService : AccessibilityService() {
 
     companion object {
         var instance: AdSkipperService? = null
-        const val THRESH = 0.7
+        const val THRESH = 0.85
     }
 
     private val baseLabels = setOf(
